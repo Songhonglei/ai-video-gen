@@ -101,9 +101,11 @@ export function Workbench({projectId}: {projectId: string}) {
   const scene = data?.scenes[idx];
   const voice = data?.audio.find(item => item.path === voicePath) ?? data?.audio[0];
   const render = data?.renders.find(item => item.path === renderPath) ?? data?.renders[0];
-  const viewMedia = showRender ? render ?? data?.poster : scene?.media ?? data?.poster;
+  const viewMedia = showRender ? render ?? data?.poster : scene ? scene.media : data?.poster;
   const unsaved = scene && (form.description !== scene.description || form.notes !== scene.notes || form.narration !== scene.narration);
-  const outstanding = data?.drafts.find(item => item.sceneId === scene?.id && item.state === 'draft' && item.base === data.tag);
+  const pendingDrafts = data?.drafts.filter(item => item.sceneId === scene?.id && item.state === 'draft') ?? [];
+  const outstanding = pendingDrafts.find(item => item.base === data?.tag) ?? pendingDrafts[0];
+  const draftNeedsRebase = Boolean(draft && data && draft.base !== data.tag);
 
   const refresh = useCallback(async (plan?: string | null, choose?: string) => {
     const project = await request<Montage>(api + (plan ? '?plan=' + encodeURIComponent(plan) : ''));
@@ -204,6 +206,12 @@ export function Workbench({projectId}: {projectId: string}) {
 
   async function submit() {
     if (!draft || !data) return;
+    if (draftNeedsRebase && scene) {
+      setForm({description:draft.changes.description?.after ?? scene.description,
+        notes:draft.changes.notes?.after ?? scene.notes, narration:draft.changes.narration?.after ?? scene.narration});
+      setTab('分镜'); setDraft(null); setError(''); setNotice('已将修改填回当前版本。请核对后保存为新草稿。');
+      return;
+    }
     await run(async () => {
       const result = await request<Draft>(api + '/drafts/' + draft.id + '/apply', {}, data.tag);
       await refresh(result.newPlan ?? data.plan, draft.sceneId);
@@ -330,7 +338,7 @@ export function Workbench({projectId}: {projectId: string}) {
                     <button type="submit" className="solid-button" disabled={!unsaved || busy}>保存草稿</button>
                   </div>
                 </form>
-                {outstanding && <button type="button" className="line-button" onClick={() => setDraft(outstanding)}>查看待应用草稿 <ArrowUpRight size={15}/></button>}
+                {outstanding && <button type="button" className="line-button" onClick={() => setDraft(outstanding)}>{outstanding.base === data.tag ? '查看待应用草稿' : '查看需要更新的草稿'} <ArrowUpRight size={15}/></button>}
                 {data.approval.scene_plan && <button type="button" className="line-button" disabled={!!unsaved || busy}
                   onClick={() => setPendingStage('scene_plan')}><Check size={16}/> 通过当前分镜版本</button>}
               </> : <><h2>项目预览</h2><p>当前项目没有可编辑的分镜。</p></>)}
@@ -375,11 +383,12 @@ export function Workbench({projectId}: {projectId: string}) {
         </div>
       </>}
     </main>
-    {draft && <Confirm title="应用单镜修改" action="应用到 OpenMontage" onAction={submit} busy={busy} onClose={() => setDraft(null)}>
+    {draft && <Confirm title={draftNeedsRebase ? '查看旧版草稿' : '应用单镜修改'}
+      action={draftNeedsRebase ? '将修改填回当前版本' : '应用到 OpenMontage'} onAction={submit} busy={busy} onClose={() => setDraft(null)}>
       {Object.entries(draft.changes).map(([field, change]) => <div className="montage-diff" key={field}>
         <h2>{fields[field]}</h2><p><span>原稿</span>{change.before || '空白'}</p><p><span>新稿</span>{change.after || '空白'}</p>
       </div>)}
-      <p>涉及 {draft.affectedScenes.length} 镜。应用后可在制作看板查看待重做的阶段。</p>
+      {draftNeedsRebase ? <p>源文件有新版本。填回后请核对修改，再保存新草稿。</p> : <p>涉及 {draft.affectedScenes.length} 镜。应用后可在制作看板查看待重做的阶段。</p>}
       {error && <p role="alert" className="montage-error">{error}</p>}
     </Confirm>}
     {pendingStage && <Confirm title={pendingStage === 'script' ? '通过当前脚本' : '通过当前分镜'}
