@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db';
 
 const createSchema = z.object({
   type: z.enum(['image', 'html']),
+  title: z.string().trim().min(1).max(120).optional(),
 });
 
 /**
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '参数错误：type 必须为 image 或 html' }, { status: 400 });
     }
     const { type } = parsed.data;
-    const title = type === 'image' ? '图片轮播视频项目' : 'HTML 动画视频项目';
+    const title = parsed.data.title ?? (type === 'image' ? '图片轮播视频项目' : 'HTML 动画视频项目');
 
     const project = await prisma.project.create({
       data: {
