@@ -64,6 +64,10 @@
 - `OpenAI SDK`（对接 OpenAI 兼容接口）
 - `Vitest`
 
+## 接入 OpenMontage 本地工作台
+
+工作台通过 `127.0.0.1:4750` 统一打开项目库、原 Backlot 制作看板和审片台。独立创作项目仍使用本仓库的 MySQL。双仓库的分支、目录和启动方式见 [OpenMontage 工作台接入指南](docs/openmontage-workbench.md)。
+
 ## 快速开始
 
 ### 1. 环境要求
@@ -207,6 +211,7 @@ npm run db:studio
 ├── prisma/                    # Prisma schema 与迁移
 ├── src/
 │   ├── app/                   # Next.js App Router 与 API 路由
+│   │   └── openmontage/        # OpenMontage 审片、改稿和候选镜头界面
 │   ├── components/            # UI、工作台、播放器、风格选择器
 │   ├── hooks/                 # 生成流程相关 hooks
 │   ├── lib/
