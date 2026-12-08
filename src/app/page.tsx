@@ -26,7 +26,7 @@ const modes: ModeCard[] = [
     title: '图片轮播模式',
     subtitle: 'AI 自动生成画面图片',
     description: 'AI 文生图生成多张高质量图片，配上语音旁白与字幕，快速生成知识讲解类视频。',
-    features: ['文生图 · 多分镜', 'TTS 旁白', '字幕自动同步', '淡入淡出转场'],
+    features: ['文生图 · 多分镜', 'TTS 旁白', '字幕自动同步', 'MP4 导出'],
     icon: <Images className="h-7 w-7" />,
     gradient: 'from-blue-500/10 via-indigo-500/5 to-transparent',
     iconBg: 'bg-blue-500/10 text-blue-600',
@@ -115,7 +115,7 @@ export default function HomePage() {
           <p className="mt-4 text-lg text-muted-foreground">
             从脚本、分镜、画面到旁白，AI 全程自动化。
             <br />
-            选择一种创作模式，几分钟内生成完整视频。
+            选择一种创作模式，生成后可逐镜预览和修改。
           </p>
         </div>
 

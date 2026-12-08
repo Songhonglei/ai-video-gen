@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Volume2, RefreshCw, Loader2, ChevronDown, ChevronRight, Code2, ImageIcon } from 'lucide-react';
 import {
   Dialog,
@@ -22,9 +22,13 @@ interface OutlineDialogProps {
   onOpenChange: (v: boolean) => void;
   project: ProjectDetail;
   onProjectChange: (p: ProjectDetail) => void;
+  generating: boolean;
+  onRegenerateVisual: (id: string) => Promise<void>;
 }
 
-export function OutlineDialog({ open, onOpenChange, project, onProjectChange }: OutlineDialogProps) {
+export function OutlineDialog({ open, onOpenChange, project, onProjectChange, generating, onRegenerateVisual }: OutlineDialogProps) {
+  const audition = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => { audition.current?.pause(); }, [open]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const setSelectedFrameId = useStudioStore(s => s.setSelectedFrameId);
   const qc = useQueryClient();
@@ -36,24 +40,6 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange }: 
     onProjectChange(data);
   }
 
-  const regenImage = useMutation({
-    mutationFn: async (frameId: string) => {
-      const res = await fetch(`/api/frames/image`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ projectId: project.uuid, frameIds: [frameId] }),
-      });
-      if (!res.ok) throw new Error((await res.json()).error || '重生成失败');
-      return res.json();
-    },
-    onSuccess: () => {
-      toast.success('画面已重新生成');
-      qc.invalidateQueries({ queryKey: ['project', project.uuid] });
-      refreshProject().catch(() => {});
-    },
-    onError: e => toast.error((e as Error).message),
-  });
-
   const regenTTS = useMutation({
     mutationFn: async (frameId: string) => {
       const res = await fetch(`/api/tts`, {
@@ -61,7 +47,7 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange }: 
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ projectId: project.uuid, frameId, regen: true }),
       });
-      if (!res.ok) throw new Error((await res.json()).error || '重生成功');
+      if (!res.ok) throw new Error((await res.json()).error || '重新生成旁白失败');
       return res.json();
     },
     onSuccess: () => {
@@ -76,11 +62,17 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange }: 
 
   const frames = project.outline.frames;
   const sources = project.videoSource?.frames ?? [];
+  const measured = frames.every(frame => sources.some(source => source.id === frame.id && source.audioDuration !== undefined));
+  const duration = measured
+    ? frames.reduce((sum, frame) => sum + (sources.find(source => source.id === frame.id)?.audioDuration ?? 0), 0)
+    : project.outline.totalDuration;
 
   function playAudio(path?: string) {
     if (!path) return;
+    audition.current?.pause();
     const audio = new Audio(path);
-    audio.play().catch(() => {});
+    audition.current = audio;
+    void audio.play().catch(() => toast.error('旁白试听失败'));
   }
 
   return (
@@ -90,7 +82,7 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange }: 
           <DialogTitle className="flex items-center gap-2">
             <span>{project.outline.title}</span>
             <span className="text-xs font-normal text-muted-foreground">
-              · {frames.length} 个分镜 · {Math.round(project.outline.totalDuration)}秒
+              · {frames.length} 个分镜 · {measured ? '' : '约 '}{Math.round(duration)} 秒
             </span>
           </DialogTitle>
           <DialogDescription>查看每个分镜的画面预览、旁白、提示词；可单独重新生成</DialogDescription>
@@ -98,8 +90,8 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange }: 
 
         <div className="min-h-0 flex-1 overflow-y-auto px-1">
           <div className="space-y-3 pb-4">
-            {frames.map((f, i) => {
-              const fs = sources[i];
+            {frames.map(f => {
+              const fs = sources.find(source => source.id === f.id);
               const isExpanded = expandedId === f.id;
               return (
                 <div key={f.id} className="overflow-hidden rounded-lg border bg-white">
@@ -167,10 +159,10 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange }: 
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={regenImage.isPending}
-                            onClick={() => regenImage.mutate(f.id)}
+                            disabled={generating || regenTTS.isPending}
+                            onClick={() => void onRegenerateVisual(f.id)}
                           >
-                            {regenImage.isPending ? (
+                            {generating ? (
                               <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
                             ) : (
                               <RefreshCw className="mr-1 h-3.5 w-3.5" />
@@ -180,7 +172,7 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange }: 
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={regenTTS.isPending}
+                            disabled={generating || regenTTS.isPending || !f.narration.trim()}
                             onClick={() => regenTTS.mutate(f.id)}
                           >
                             {regenTTS.isPending ? (

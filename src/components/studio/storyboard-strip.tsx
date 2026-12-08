@@ -16,8 +16,6 @@ interface StoryboardStripProps {
 export function StoryboardStrip({ project, selectedFrameId, onFrameSelect }: StoryboardStripProps) {
   const generatingFrameId = useStudioStore(s => s.generatingFrameId);
   const generationPhase = useStudioStore(s => s.generationPhase);
-  // ⚠️ 关键：缩略图完全不挂 iframe。AI HTML 可能含无限循环动画，
-  // 即使加了 sandbox+看门狗也不够稳。统一用静态占位，主预览区才渲染真实 HTML。
 
   if (!project.outline) {
     return (
@@ -39,7 +37,7 @@ export function StoryboardStrip({ project, selectedFrameId, onFrameSelect }: Sto
     <div className="border-t bg-white">
       <div className="storyboard-strip flex gap-2 overflow-x-auto p-3">
         {frames.map((f, i) => {
-          const fs = sources[i];
+          const fs = sources.find(source => source.id === f.id);
           const isSelected = f.id === selectedFrameId;
           const hasImage = !!fs?.imagePath;
           const hasHtml = !!fs?.htmlCode;
@@ -47,10 +45,8 @@ export function StoryboardStrip({ project, selectedFrameId, onFrameSelect }: Sto
           const isGenerating = generatingFrameId === f.id && generationPhase !== 'done';
 
           return (
-            <button
+            <div
               key={f.id}
-              type="button"
-              onClick={() => onFrameSelect(f.id)}
               className={cn(
                 'group relative flex w-32 flex-shrink-0 flex-col overflow-hidden rounded-lg border-2 transition-all',
                 isSelected
@@ -58,7 +54,8 @@ export function StoryboardStrip({ project, selectedFrameId, onFrameSelect }: Sto
                   : 'border-slate-200 hover:border-slate-300',
               )}
             >
-              {/* 预览区：HTML 模式用静态占位（绝不在缩略图挂 iframe） */}
+              <button type="button" aria-label={`选择第 ${i + 1} 镜：${f.title}`} aria-pressed={isSelected}
+                onClick={() => onFrameSelect(f.id)} className="absolute inset-0 z-10" />
               <div className="relative h-16 w-full bg-gradient-to-br from-slate-100 to-slate-200">
                 {project.type === 'image' && hasImage ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -92,7 +89,7 @@ export function StoryboardStrip({ project, selectedFrameId, onFrameSelect }: Sto
                   }}
                   disabled={!hasAudio}
                   className={cn(
-                    'absolute right-1 top-1 rounded-full p-1 transition-colors',
+                    'absolute right-1 top-1 z-20 rounded-full p-1 transition-colors',
                     hasAudio
                       ? 'bg-orange-500/90 text-white hover:bg-orange-500'
                       : 'bg-slate-300/80 text-slate-500 cursor-not-allowed',
@@ -107,7 +104,7 @@ export function StoryboardStrip({ project, selectedFrameId, onFrameSelect }: Sto
               <div className="bg-white px-2 py-1.5 text-left">
                 <div className="truncate text-xs font-medium">{f.title}</div>
               </div>
-            </button>
+            </div>
           );
         })}
       </div>

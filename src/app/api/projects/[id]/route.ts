@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { beginProjectOperation } from '@/lib/project-operation';
+import { hydrateLegacyVideoSource } from '@/lib/legacy-media';
+import type { VideoSource } from '@/types';
 import { prisma } from '@/lib/db';
 
 interface RouteContext {
@@ -22,7 +25,7 @@ export async function GET(_req: NextRequest, { params }: RouteContext) {
       type: project.type,
       styleId: project.styleId,
       outline: project.outline,
-      videoSource: project.videoSource,
+      videoSource: await hydrateLegacyVideoSource(project.uuid, project.videoSource as unknown as VideoSource | null),
       createdAt: project.createdAt.toISOString(),
       updatedAt: project.updatedAt.toISOString(),
       messages: project.messages.map(m => ({
@@ -51,6 +54,8 @@ const patchSchema = z.object({
  * 部分更新项目
  */
 export async function PATCH(req: NextRequest, { params }: RouteContext) {
+  const operation = beginProjectOperation(params.id, 'patch', req.signal);
+  if (!operation) return NextResponse.json({ error: '项目正在处理其他操作，请稍候' }, { status: 409 });
   try {
     const body = await req.json();
     const parsed = patchSchema.safeParse(body);
@@ -65,18 +70,24 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
   } catch (err) {
     console.error('[PATCH /api/projects/[id]]', err);
     return NextResponse.json({ error: '更新项目失败' }, { status: 500 });
+  } finally {
+    operation.finish();
   }
 }
 
 /**
  * DELETE /api/projects/[id]
  */
-export async function DELETE(_req: NextRequest, { params }: RouteContext) {
+export async function DELETE(req: NextRequest, { params }: RouteContext) {
+  const operation = beginProjectOperation(params.id, 'delete', req.signal);
+  if (!operation) return NextResponse.json({ error: '项目正在处理其他操作，请稍候' }, { status: 409 });
   try {
     await prisma.project.delete({ where: { uuid: params.id } });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('[DELETE /api/projects/[id]]', err);
     return NextResponse.json({ error: '删除项目失败' }, { status: 500 });
+  } finally {
+    operation.finish();
   }
 }

@@ -1,20 +1,17 @@
 'use client';
 
 import { User, Bot, Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { OutlineCard } from '@/components/outline/outline-card';
 import { Progress } from '@/components/ui/progress';
 import { cn } from '@/lib/utils';
 import { formatRelativeTime } from '@/lib/utils';
-import type { ChatMessage, ProjectDetail, MessageMetadata } from '@/types';
+import type { ChatMessage, MessageMetadata } from '@/types';
 
 interface ChatMessageBubbleProps {
   message: ChatMessage;
-  project: ProjectDetail;
-  onProjectChange: (p: ProjectDetail) => void;
 }
 
-export function ChatMessageBubble({ message, project, onProjectChange }: ChatMessageBubbleProps) {
+export function ChatMessageBubble({ message }: ChatMessageBubbleProps) {
   const isUser = message.role === 'user';
 
   return (
@@ -40,8 +37,6 @@ export function ChatMessageBubble({ message, project, onProjectChange }: ChatMes
           {message.metadata?.kind === 'outline' && (
             <OutlineCard
               outline={message.metadata.outline}
-              project={project}
-              onProjectChange={onProjectChange}
             />
           )}
 

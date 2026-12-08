@@ -1,228 +1,93 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '@/stores/studio-store';
 import type { ProjectDetail } from '@/types';
 
-interface UsePlayerResult {
-  isPlaying: boolean;
-  currentTime: number;
-  currentIndex: number;
-  audioRef: React.RefObject<HTMLAudioElement>;
-  togglePlay: () => void;
-  play: () => void;
-  stop: () => void;
-  pause: () => void;
-  seekToFrame: (frameId: string) => void;
-  playFromIndex: (index: number) => void;
-}
-
-/**
- * 全屏播放 Hook（**单实例** — 整个 Studio 只调一次）。
- *
- * 关键设计：
- * 1. audio 元素保持稳定挂载，不使用 key 重建
- * 2. isPlaying 由我们自己的 play/pause/stop 函数控制 — 不监听 audio 的 play/pause 事件
- *    （因为 audio.src 变化时浏览器会自动派发 pause 事件，会误判为用户暂停）
- * 3. 监听 `ended` 事件自动推进
- * 4. 监听 `canplay` 事件确保新 src 加载好再 play
- */
-export function usePlayer(project: ProjectDetail, initialIndex: number): UsePlayerResult {
+export function usePlayer(project: ProjectDetail, selectedIndex: number) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentIndex, setCurrentIndex] = useState(Math.max(0, initialIndex));
-  const [currentTime, setCurrentTime] = useState(0);
-  const setSelectedFrameId = useStudioStore(s => s.setSelectedFrameId);
-  const setIsPlayingStore = useStudioStore(s => s.setIsPlaying);
-  const initRef = useRef(false);
+  const [position, setPosition] = useState(0);
+  const [currentIndex, setCurrentIndex] = useState(selectedIndex);
+  const select = useStudioStore(store => store.setSelectedFrameId);
+  const markPlaying = useStudioStore(store => store.setIsPlaying);
+  const frames = project.outline?.frames;
+  const index = isPlaying ? currentIndex : selectedIndex;
+  const frameId = frames?.[index]?.id;
+  const audioPath = project.videoSource?.frames.find(frame => frame.id === frameId)?.audioPath;
 
-  // 同步 store
+  useEffect(() => { markPlaying(isPlaying); }, [isPlaying, markPlaying]);
+
   useEffect(() => {
-    setIsPlayingStore(isPlaying);
-  }, [isPlaying, setIsPlayingStore]);
+    setPosition(0);
+  }, [frameId, audioPath]);
 
-  // 跟随外部 selected index 变化（仅非播放态下）
-  useEffect(() => {
-    if (initRef.current === false) {
-      initRef.current = true;
-      return;
-    }
-    if (!isPlaying) {
-      const next = Math.max(0, initialIndex);
-      if (next !== currentIndex) {
-        setCurrentIndex(next);
-        setCurrentTime(0);
-        const a = audioRef.current;
-        if (a) {
-          a.pause();
-          a.currentTime = 0;
-        }
-      }
-    }
-  }, [initialIndex, isPlaying, currentIndex]);
-
-  // 监听 audio 事件：timeupdate（驱动 currentTime）+ ended（自动推进）
-  // ⭐ 关键：不监听 'play'/'pause' 事件，避免 src 变化时被误判
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio) return;
-
-    const onTimeUpdate = () => setCurrentTime(audio.currentTime);
-
-    const onEnded = () => {
-      // 自动推进到下一帧
-      setCurrentIndex(prev => {
-        const outline = project.outline;
-        if (!outline) return prev;
-        if (prev + 1 < outline.frames.length) {
-          const nextIdx = prev + 1;
-          setSelectedFrameId(outline.frames[nextIdx].id);
-          return nextIdx;
-        }
-        // 全部播完
-        setIsPlaying(false);
-        return prev;
-      });
-    };
-
-    audio.addEventListener('timeupdate', onTimeUpdate);
-    audio.addEventListener('ended', onEnded);
-    return () => {
-      audio.removeEventListener('timeupdate', onTimeUpdate);
-      audio.removeEventListener('ended', onEnded);
-    };
-  }, [project.outline, setSelectedFrameId]);
-
-  // ⭐ 核心：自动播放新帧
-  // 依赖 currentIndex + isPlaying
-  useEffect(() => {
-    if (!isPlaying) return;
-    const audio = audioRef.current;
-    if (!audio) return;
-
+    if (!isPlaying || !audio || !frames?.[index]) return;
     let cancelled = false;
-    let onCanPlay: (() => void) | null = null;
-    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const playNow = () => {
-      if (cancelled) return;
-      try {
-        audio.currentTime = 0;
-      } catch {
-        // readyState 不够时设置 currentTime 会抛错，忽略
+    function next() {
+      const nextIndex = index + 1;
+      const nextFrame = frames?.[nextIndex];
+      if (nextFrame) {
+        setPosition(0);
+        setCurrentIndex(nextIndex);
+        select(nextFrame.id);
+      } else {
+        setIsPlaying(false);
+        setPosition(0);
       }
-      const p = audio.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(err => {
-          if (cancelled) return;
-          console.warn('[player] play() rejected:', err?.message || err);
-          // 800ms 后重试一次
-          fallbackTimer = setTimeout(() => {
-            if (cancelled || !isPlaying) return;
-            audio.play().catch(() => {
-              if (!cancelled) setIsPlaying(false);
-            });
-          }, 800);
-        });
-      }
-    };
-
-    if (audio.readyState >= 3 /* HAVE_FUTURE_DATA */) {
-      playNow();
-    } else {
-      onCanPlay = () => {
-        if (cancelled) return;
-        if (onCanPlay) audio.removeEventListener('canplay', onCanPlay);
-        onCanPlay = null;
-        playNow();
-      };
-      audio.addEventListener('canplay', onCanPlay);
     }
-
+    if (!audioPath) {
+      const start = performance.now();
+      const clock = window.setInterval(() => setPosition((performance.now() - start) / 1000), 80);
+      const timer = window.setTimeout(next, 3000);
+      return () => {
+        window.clearInterval(clock);
+        window.clearTimeout(timer);
+      };
+    }
+    const update = () => setPosition(audio.currentTime);
+    const stopOnError = () => { if (!cancelled) setIsPlaying(false); };
+    audio.addEventListener('timeupdate', update);
+    audio.addEventListener('ended', next);
+    audio.addEventListener('error', stopOnError);
+    if (audio.ended) audio.currentTime = 0;
+    void audio.play().catch(stopOnError);
     return () => {
       cancelled = true;
-      if (onCanPlay) {
-        audio.removeEventListener('canplay', onCanPlay);
-      }
-      if (fallbackTimer) {
-        clearTimeout(fallbackTimer);
-      }
+      audio.removeEventListener('timeupdate', update);
+      audio.removeEventListener('ended', next);
+      audio.removeEventListener('error', stopOnError);
     };
-  }, [currentIndex, isPlaying]);
+  }, [audioPath, frames, index, isPlaying, select]);
 
   function play() {
-    if (!project.outline || project.outline.frames.length === 0) return;
-    if (isPlaying) return;
-    const outline = project.outline;
-    if (currentIndex >= outline.frames.length) {
-      setCurrentIndex(0);
-    }
+    if (isPlaying || !frames?.[selectedIndex]) return;
+    setCurrentIndex(selectedIndex);
     setIsPlaying(true);
-    setSelectedFrameId(outline.frames[Math.max(0, currentIndex)].id);
   }
 
   function pause() {
-    setIsPlaying(false);
     audioRef.current?.pause();
+    setIsPlaying(false);
   }
 
   function stop() {
-    setIsPlaying(false);
-    const a = audioRef.current;
-    if (a) {
-      a.pause();
-      a.currentTime = 0;
-    }
-    const next = Math.max(0, initialIndex);
-    setCurrentIndex(next);
-    setCurrentTime(0);
-    setSelectedFrameId(project.outline?.frames[next]?.id ?? null);
+    pause();
+    const audio = audioRef.current;
+    if (audio?.currentSrc) audio.currentTime = 0;
+    setPosition(0);
   }
 
-  const seekToFrame = useCallback(
-    (frameId: string) => {
-      const idx = project.outline?.frames.findIndex(f => f.id === frameId);
-      if (idx === undefined || idx < 0) return;
-      const a = audioRef.current;
-      if (a) {
-        a.pause();
-        a.currentTime = 0;
-      }
-      setCurrentIndex(idx);
-      setCurrentTime(0);
-      setSelectedFrameId(frameId);
-    },
-    [project.outline, setSelectedFrameId],
-  );
-
-  const playFromIndex = useCallback(
-    (index: number) => {
-      const outline = project.outline;
-      if (!outline || outline.frames.length === 0) return;
-      const nextIndex = Math.max(0, Math.min(index, outline.frames.length - 1));
-      const a = audioRef.current;
-      if (a) {
-        a.pause();
-        a.currentTime = 0;
-      }
-      setCurrentIndex(nextIndex);
-      setCurrentTime(0);
-      setSelectedFrameId(outline.frames[nextIndex].id);
-      setIsPlaying(true);
-    },
-    [project.outline, setSelectedFrameId],
-  );
+  function seekToFrame(id: string) {
+    if (!frames?.some(frame => frame.id === id)) return;
+    stop();
+    select(id);
+  }
 
   return {
-    isPlaying,
-    currentTime,
-    currentIndex,
-    audioRef,
-    togglePlay: () => (isPlaying ? pause() : play()),
-    play,
-    stop,
-    pause,
-    seekToFrame,
-    playFromIndex,
+    isPlaying, currentTime: position, currentIndex: index, audioRef,
+    play, pause, stop, seekToFrame, togglePlay: () => isPlaying ? pause() : play(),
   };
 }

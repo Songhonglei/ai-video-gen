@@ -9,8 +9,8 @@ export const OUTLINE_SYSTEM_IMAGE = `你是一位专业的视频脚本创作专�
 
 ## 任务步骤
 1. **提炼主题**：分析用户意图，提炼视频核心主题
-2. **撰写逐字稿**：写一份 60-180 秒的逐字旁白稿（中文，口语化、有节奏感）
-3. **拆分分镜**：将逐字稿拆分成 6-30 个分镜，每个分镜对应一段画面+一段旁白
+2. **撰写逐字稿**：按用户指定时长撰写中文旁白，未指定时用 60-180 秒
+3. **拆分分镜**：将逐字稿按用户指定的镜数拆分，未指定时按长度安排，每个分镜对应一段画面+一段旁白
 4. **撰写画面提示词**：为每个分镜写一段用于文生图的画面描述（中文）
 5. **确定全局画风**：选一组统一的视觉风格（如：水彩插画风 / 赛博朋克风 / 复古胶片风 / 极简矢量风 / 写实摄影风），并写成一段全局画风提示词，加在每个分镜的画面提示词前面，确保所有图片风格统一
 
@@ -44,7 +44,7 @@ export const OUTLINE_SYSTEM_HTML = `你是一位专业的视频脚本创作 + �
 ## 任务步骤
 1. **提炼主题**：分析用户意图
 2. **撰写逐字稿**：60-180 秒的逐字旁白稿（中文）
-3. **拆分分镜**：拆分成 6-30 个分镜
+3. **拆分分镜**：按用户指定的镜数拆分，未指定时按长度安排
 4. **撰写画面提示词**：每个分镜写一段"网页动画描述"，告诉后续的 AI："请用 HTML/CSS/JS/SVG/Canvas 制作一个 X 秒的动画，配合以下旁白：...，动画需要展示 Y 内容、动作为 Z"
 
 ## 输出格式（严格 JSON）
@@ -75,16 +75,16 @@ export const OUTLINE_SYSTEM_HTML = `你是一位专业的视频脚本创作 + �
  */
 export function normalizeOutline(raw: Partial<Outline>): Outline {
   return {
-    title: raw.title || '未命名视频',
-    totalDuration: raw.totalDuration || 60,
-    globalStyle: raw.globalStyle,
-    frames: (raw.frames || []).map((f, i) => ({
-      id: f.id || uuid(),
-      index: f.index || i + 1,
-      title: f.title || `分镜 ${i + 1}`,
-      narration: f.narration || '',
-      imagePrompt: f.imagePrompt,
-      htmlPrompt: f.htmlPrompt,
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().slice(0, 191) : '未命名视频',
+    totalDuration: typeof raw.totalDuration === 'number' && raw.totalDuration > 0 ? raw.totalDuration : 60,
+    globalStyle: typeof raw.globalStyle === 'string' ? raw.globalStyle : undefined,
+    frames: (Array.isArray(raw.frames) ? raw.frames : []).map((f, i) => ({
+      id: uuid(),
+      index: i + 1,
+      title: typeof f?.title === 'string' && f.title.trim() ? f.title.trim() : `分镜 ${i + 1}`,
+      narration: typeof f?.narration === 'string' ? f.narration : '',
+      imagePrompt: typeof f?.imagePrompt === 'string' ? f.imagePrompt : undefined,
+      htmlPrompt: typeof f?.htmlPrompt === 'string' ? f.htmlPrompt : undefined,
     })),
   };
 }

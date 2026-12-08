@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 
 interface StudioState {
+  outlineOpen: boolean;
+  setOutlineOpen: (open: boolean) => void;
   selectedFrameId: string | null;
   showSubtitle: boolean;
   isPlaying: boolean;
@@ -13,6 +15,8 @@ interface StudioState {
 }
 
 export const useStudioStore = create<StudioState>(set => ({
+  outlineOpen: false,
+  setOutlineOpen: outlineOpen => set({ outlineOpen }),
   selectedFrameId: null,
   showSubtitle: true,
   isPlaying: false,

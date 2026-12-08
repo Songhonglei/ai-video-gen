@@ -43,5 +43,5 @@ export default function ProjectPage({ params }: PageProps) {
     );
   }
 
-  return <StudioLayout initialProject={data} initialMessages={data.messages} />;
+  return <StudioLayout key={data.uuid} initialProject={data} initialMessages={data.messages} />;
 }

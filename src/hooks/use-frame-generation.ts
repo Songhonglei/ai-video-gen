@@ -1,157 +1,104 @@
 'use client';
 
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef } from 'react';
+import { toast } from 'sonner';
 import { useStudioStore } from '@/stores/studio-store';
 import type { ProjectDetail } from '@/types';
 
-export interface GenerationProgress {
-  total: number;
-  current: number;
-  phase: 'image' | 'html' | 'tts' | 'done';
-  frameId?: string;
-  message?: string;
-  aborted?: boolean;
-}
+type Phase = 'image' | 'html' | 'tts' | 'done';
+type Progress = { total: number; current: number; phase: Phase; aborted?: boolean; failed?: number };
+type EventData = {
+  frameId?: string; total: number; current: number; phase?: Phase;
+  completed: number; failed: number; aborted?: boolean; message?: string;
+};
 
-interface UseFrameGenerationProps {
+export function useFrameGeneration({ project, onProjectRefresh }: {
   project: ProjectDetail;
-  onProjectRefresh: () => Promise<ProjectDetail | undefined> | void;
-}
-
-/**
- * 通用：驱动 /api/frames/(image|html) 的 SSE 流式生成
- */
-export function useFrameGeneration({ project, onProjectRefresh }: UseFrameGenerationProps) {
+  onProjectRefresh: () => Promise<unknown>;
+}) {
   const [generating, setGenerating] = useState(false);
-  const [progress, setProgress] = useState<GenerationProgress | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const setGeneratingFrame = useStudioStore(s => s.setGeneratingFrame);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const running = useRef(false);
+  const mark = useStudioStore(store => store.setGeneratingFrame);
+  const url = `/api/frames/${project.type}`;
 
-  const start = useCallback(async (frameIds?: string[]) => {
+  async function start(frameIds?: string[], regenerateVisual = false) {
+    if (running.current) return;
+    running.current = true;
     setGenerating(true);
-    setProgress({ total: 0, current: 0, phase: 'image' });
-    setGeneratingFrame(null, null);
-    const url = project.type === 'image' ? '/api/frames/image' : '/api/frames/html';
-    abortRef.current = new AbortController();
-
+    setProgress(null);
+    let summary: EventData | undefined;
+    const errors: string[] = [];
     try {
-      const res = await fetch(url, {
+      const response = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ projectId: project.uuid, frameIds }),
-        signal: abortRef.current.signal,
+        body: JSON.stringify({ projectId: project.uuid, frameIds, regenerateVisual }),
       });
-      if (!res.ok || !res.body) {
-        throw new Error('启动生成失败');
+      if (!response.ok || !response.body) {
+        const failure = await response.json().catch(() => null);
+        throw new Error(failure?.error ?? '启动生成失败');
       }
-      const reader = res.body.getReader();
+      const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
+      let rest = '';
+      for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split('\n\n');
-        buffer = events.pop() || '';
-
-        for (const ev of events) {
-          const lines = ev.split('\n');
-          let event = 'message';
-          let data = '';
-          for (const line of lines) {
-            if (line.startsWith('event:')) event = line.slice(6).trim();
-            else if (line.startsWith('data:')) data += line.slice(5).trim();
-          }
-          if (!data) continue;
-          try {
-            const payload = JSON.parse(data);
-            handleEvent(event, payload);
-          } catch (e) {
-            // ignore
+        const events = (rest + decoder.decode(value, { stream: true })).split('\n\n');
+        rest = events.pop() ?? '';
+        for (const record of events) {
+          const [event, data] = record.split('\n');
+          if (!event?.startsWith('event: ') || !data?.startsWith('data: ')) continue;
+          const payload: EventData = JSON.parse(data.slice(6));
+          switch (event.slice(7)) {
+            case 'start':
+            case 'progress':
+              mark(payload.frameId ?? null, payload.phase ?? null);
+              setProgress({ total: payload.total, current: payload.current ?? 0, phase: payload.phase ?? project.type });
+              break;
+            case 'frame_done':
+            case 'skip':
+              setProgress({ total: payload.total, current: payload.current, phase: 'done' });
+              break;
+            case 'frame_error':
+              errors.push(payload.message || '分镜生成失败');
+              break;
+            case 'done':
+              summary = payload;
+              setProgress({
+                total: payload.total, current: payload.completed, phase: 'done',
+                failed: payload.failed, aborted: payload.aborted,
+              });
+              break;
           }
         }
       }
-
-      // 完成后刷新项目
       await onProjectRefresh();
-    } catch (e) {
-      if ((e as Error).name !== 'AbortError') {
-        console.error('生成失败', e);
-        setProgress(p => (p ? { ...p, message: (e as Error).message } : null));
-      }
+      if (!summary) throw new Error('生成连接已中断，可刷新后继续生成');
+      if (summary.aborted) toast.info('已中断，已保存的素材可以继续使用');
+      else if (summary.failed) toast.error(`${summary.failed} 镜未完成：${errors[0]}`);
+      else if (regenerateVisual) toast.success('画面已重新生成');
+    } catch (error) {
+      toast.error((error as Error).message);
     } finally {
+      mark(null, null);
+      running.current = false;
       setGenerating(false);
-      setGeneratingFrame(null, null);
-      // 保留 progress 几秒以便用户看到完成状态
-      setTimeout(() => setProgress(null), 3000);
     }
+  }
 
-    function handleEvent(event: string, payload: any) {
-      switch (event) {
-        case 'start':
-          setProgress({ total: payload.total, current: 0, phase: project.type === 'image' ? 'image' : 'html' });
-          break;
-        case 'progress':
-          setGeneratingFrame(payload.frameId || null, payload.phase || 'image');
-          setProgress({
-            total: payload.total,
-            current: payload.current,
-            phase: payload.phase || 'image',
-            frameId: payload.frameId,
-          });
-          break;
-        case 'frame_done':
-          setGeneratingFrame(null, 'done');
-          setProgress({
-            total: payload.total,
-            current: payload.current,
-            phase: 'done',
-            frameId: payload.frameId,
-          });
-          // 立即刷新以便分镜卡显示
-          onProjectRefresh();
-          break;
-        case 'frame_error':
-          setProgress(p => (p ? { ...p, message: payload.message } : null));
-          break;
-        case 'skip':
-          setGeneratingFrame(null, 'done');
-          setProgress({
-            total: payload.total,
-            current: payload.current,
-            phase: 'done',
-            frameId: payload.frameId,
-          });
-          break;
-        case 'aborted':
-          setGeneratingFrame(null, null);
-          setProgress(p => (p ? { ...p, aborted: true, message: payload.reason } : null));
-          break;
-        case 'done':
-          setGeneratingFrame(null, 'done');
-          setProgress({
-            total: payload.total,
-            current: payload.completed,
-            phase: 'done',
-          });
-          break;
-      }
-    }
-  }, [project.type, project.uuid, onProjectRefresh, setGeneratingFrame]);
-
-  const abort = useCallback(async () => {
-    if (abortRef.current) abortRef.current.abort();
-    setGeneratingFrame(null, null);
-    await fetch(
-      project.type === 'image' ? '/api/frames/image/abort' : '/api/frames/html/abort',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
+  async function abort() {
+    try {
+      const response = await fetch(`${url}/abort`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ projectId: project.uuid }),
-      },
-    );
-  }, [project.type, project.uuid, setGeneratingFrame]);
+      });
+      if (!response.ok) throw new Error('中断请求失败');
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  }
 
   return { generating, progress, start, abort };
 }

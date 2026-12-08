@@ -45,3 +45,9 @@ export function splitSubtitles(narration: string, audioDuration: number): Subtit
     return { text, startTime, endTime: Math.min(acc, 1) * audioDuration };
   });
 }
+
+/** 一段对应一份实测音频。保留句末标点供语音引擎处理停顿。 */
+export function narrationSegments(text: string): string[] {
+  const sentences = text.match(/[^。！？!?；;\n]+[。！？!?；;]*|[。！？!?；;]+/gu) ?? [];
+  return sentences.map(sentence => sentence.trim()).filter(sentence => /[\p{L}\p{N}]/u.test(sentence));
+}

@@ -5,7 +5,6 @@ import { useStudioStore } from '@/stores/studio-store';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { useState } from 'react';
 import { OutlineDialog } from '@/components/outline/outline-dialog';
 import { useFrameGeneration } from '@/hooks/use-frame-generation';
 import { toast } from 'sonner';
@@ -20,29 +19,25 @@ interface PreviewToolbarProps {
 export function PreviewToolbar({ project, onProjectChange, onRefresh }: PreviewToolbarProps) {
   const showSubtitle = useStudioStore(s => s.showSubtitle);
   const setShowSubtitle = useStudioStore(s => s.setShowSubtitle);
-  const [outlineOpen, setOutlineOpen] = useState(false);
+  const outlineOpen = useStudioStore(s => s.outlineOpen);
+  const setOutlineOpen = useStudioStore(s => s.setOutlineOpen);
 
   const { generating, progress, start, abort } = useFrameGeneration({
     project,
-    onProjectRefresh: async () => {
-      const fresh = await onRefresh();
-      return fresh;
-    },
+    onProjectRefresh: onRefresh,
   });
 
   async function handleStart() {
-    if (!project.outline) {
-      toast.error('请先生成视频大纲');
+    if (!project.outline?.frames.length) {
+      toast.error('请先添加分镜或生成视频大纲');
       return;
     }
-    const source = project.videoSource?.frames ?? [];
-    const pending = project.outline.frames
-      .filter((_, i) => {
-        const fs = source[i];
-        return !fs || (!fs.imagePath && !fs.htmlCode);
-      })
-      .map(f => f.id);
-    if (pending.length === 0) {
+    const pending = project.outline.frames.filter(frame => {
+      const media = project.videoSource?.frames.find(source => source.id === frame.id);
+      const hasVisual = project.type === 'html' ? media?.htmlCode : media?.imagePath;
+      return !hasVisual || (Boolean(frame.narration.trim()) && !media?.audioPath);
+    }).map(frame => frame.id);
+    if (!pending.length) {
       toast.success('所有分镜已生成完毕');
       return;
     }
@@ -69,10 +64,15 @@ export function PreviewToolbar({ project, onProjectChange, onRefresh }: PreviewT
               {progress.current}/{progress.total} · {progress.phase === 'image' ? '生图' : progress.phase === 'html' ? 'HTML' : progress.phase === 'tts' ? '语音' : '完成'}
             </Badge>
           )}
-          {!generating && progress?.phase === 'done' && (
+          {!generating && progress?.phase === 'done' && !progress.aborted && !progress.failed && (
             <Badge variant="outline" className="border-green-200 bg-green-50 text-xs text-green-700">
               <CheckCircle2 className="mr-1 h-3 w-3" />
               完成
+            </Badge>
+          )}
+          {Boolean(progress?.failed) && !progress?.aborted && (
+            <Badge variant="outline" className="border-red-200 bg-red-50 text-red-700">
+              {progress?.failed} 镜未完成
             </Badge>
           )}
           {progress?.aborted && (
@@ -89,7 +89,7 @@ export function PreviewToolbar({ project, onProjectChange, onRefresh }: PreviewT
               size="sm"
               variant="default"
               onClick={handleStart}
-              disabled={!project.outline}
+              disabled={!project.outline?.frames.length}
               title="一键生成分镜画面+旁白"
             >
               <Play className="mr-1 h-3.5 w-3.5" />
@@ -126,6 +126,8 @@ export function PreviewToolbar({ project, onProjectChange, onRefresh }: PreviewT
         onOpenChange={setOutlineOpen}
         project={project}
         onProjectChange={onProjectChange}
+        generating={generating}
+        onRegenerateVisual={id => start([id], true)}
       />
     </>
   );

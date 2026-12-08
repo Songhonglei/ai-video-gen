@@ -1,6 +1,6 @@
 'use client';
 
-import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
 import { ImageOff, Code2 } from 'lucide-react';
 import { SubtitleLayer } from '@/components/player/subtitle-layer';
 import { splitSubtitles, type SubtitleCue } from '@/lib/subtitle';
@@ -63,42 +63,11 @@ interface PreviewBodyProps {
   audioRef?: React.RefObject<HTMLAudioElement>;
 }
 
-const TRANSITION_MS = 500;
-
 const PreviewBody = forwardRef<HTMLDivElement, PreviewBodyProps>(function PreviewBody(
   { project, frameSource, showSubtitle, currentTime, isPlaying, audioRef },
   ref,
 ) {
-  // ⭐ 叠化转场核心 state
-  // - `displayed` 滞后于 `frameSource`，是当前真正显示的那一帧
-  // - 当 frameSource 变化时：把 displayed 存为 outgoing，displayed 切到新帧
-  // - 渲染时同时叠加 outgoing（淡出）和 displayed（淡入）
-  const [displayed, setDisplayed] = useState<FrameSource>(frameSource);
-  const [outgoing, setOutgoing] = useState<FrameSource | null>(null);
-  const [incomingKey, setIncomingKey] = useState(0);
-  const initRef = useRef(false);
-
-  // 跟踪 frameSource 变化
-  useEffect(() => {
-    if (initRef.current === false) {
-      initRef.current = true;
-      return;
-    }
-    if (frameSource.id === displayed.id) {
-      setDisplayed(frameSource);
-      return;
-    }
-
-    // 1) 把当前 displayed 存为 outgoing
-    setOutgoing(displayed);
-    // 2) 切换到新帧
-    setDisplayed(frameSource);
-    // 3) 改变 incoming 的 key 强制重挂载，触发淡入动画
-    setIncomingKey(k => k + 1);
-    // 4) 500ms 后清掉 outgoing
-    const timer = setTimeout(() => setOutgoing(null), TRANSITION_MS);
-    return () => clearTimeout(timer);
-  }, [frameSource, displayed]);
+  const displayed = frameSource;
 
   // 字幕切片（基于当前 displayed 帧）
   const cues: SubtitleCue[] = useMemo(() => {
@@ -106,7 +75,7 @@ const PreviewBody = forwardRef<HTMLDivElement, PreviewBodyProps>(function Previe
     if (idx < 0) return [];
     const frame = project.outline!.frames[idx];
     const dur = displayed.audioDuration ?? 3;
-    return splitSubtitles(frame.narration, dur);
+    return displayed.subtitles ?? splitSubtitles(frame.narration, dur);
   }, [displayed, project.outline]);
 
   return (
@@ -115,29 +84,8 @@ const PreviewBody = forwardRef<HTMLDivElement, PreviewBodyProps>(function Previe
       className="preview-stage relative h-full overflow-hidden rounded-xl bg-slate-900 shadow-inner"
       style={{ background: '#0f172a' }}
     >
-      {/* 旧帧 — 淡出中（pointer-events-none 防止拦截点击） */}
-      {outgoing && (
-        <div
-          key={`out-${outgoing.id}`}
-          className="absolute inset-0 frame-fade-out pointer-events-none"
-        >
-          <FrameContent
-            project={project}
-            frameSource={outgoing}
-            isPlaying={false}
-            audioRef={audioRef}
-          />
-        </div>
-      )}
-
-      {/* 新帧 — 淡入中（key 变化强制重挂载 → 重新触发动画） */}
-      <div key={`in-${incomingKey}`} className="absolute inset-0 frame-fade-in">
-        <FrameContent
-          project={project}
-          frameSource={displayed}
-          isPlaying={isPlaying}
-          audioRef={audioRef}
-        />
+      <div key={displayed.id} className="absolute inset-0 frame-fade-in">
+        <FrameContent project={project} frameSource={displayed} isPlaying={isPlaying} audioRef={audioRef} />
       </div>
 
       {/* 字幕只挂在最上层（跟着新帧） */}

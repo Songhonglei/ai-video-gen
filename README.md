@@ -33,7 +33,7 @@
 - 支持单个分镜重生成，不必整条视频推倒重来
 - 支持长任务中断，已完成内容会保留
 - 本地保存图片、音频等产物
-- 浏览器内预览，并支持 MP4 导出
+- 浏览器内预览，并在本机直接渲染 MP4
 
 ## 更多完整功能
 
@@ -70,7 +70,8 @@
 
 - `Node.js 22+`
 - `MySQL 8+`
-- 可用的 OpenAI 兼容模型网关
+- 可用的 OpenAI 兼容文本模型网关（本机模型也可）
+- FFmpeg、FFprobe，以及运行工作台的机器上安装的 Google Chrome
 
 如果你本地没有 MySQL，可以直接用仓库里的 Docker 配置：
 
@@ -83,7 +84,7 @@ docker-compose up -d
 ### 2. 安装依赖
 
 ```bash
-npm install
+npm ci
 ```
 
 ### 3. 配置环境变量
@@ -130,7 +131,9 @@ npx prisma migrate deploy
 npm run dev
 ```
 
-浏览器打开 [http://localhost:3000](http://localhost:3000)。
+浏览器打开 [http://127.0.0.1:3000](http://127.0.0.1:3000)。
+
+已有数据库如果使用过旧迁移，且实际业务库里缺少两张表，先确认 `DATABASE_URL` 指向正确库，再运行 `npx prisma db push`。旧迁移曾硬编码 `ai_video` 库名。
 
 ## 环境变量说明
 
@@ -144,12 +147,18 @@ npm run dev
 | `TTS_MODEL` | 否 | TTS 模型名，默认 `qwen3-tts-flash` |
 | `IMAGE_API_BASE_URL` | 图片模式必填 | 图片生成服务地址，当前图片链路按 `z-image-turbo` 适配 |
 | `IMAGE_API_KEY` | 图片模式必填 | 图片生成服务密钥 |
+| `TTS_BASE_URL`、`TTS_API_KEY` | 否 | 在单独的语音网关生成旁白 |
+| `PIPER_MODEL`、`PIPER_PATH` | 本机语音时 | ONNX 模型文件和 Piper 可执行文件。填写模型后使用本机 Piper |
+| `COMFYUI_IMAGE_URL`、`COMFYUI_IMAGE_WORKFLOW` | 本机图片时 | ComfyUI 服务地址和带保存图片节点的 API 工作流绝对路径 |
+| `COMFYUI_PROMPT_NODE`、`COMFYUI_PROMPT_FIELD` | 否 | 工作流中正向提示词的位置，默认节点 `4`、字段 `prompt` |
+| `CHROMIUM_PATH` | 否 | 指定导出用 Chromium 路径，默认使用系统 Google Chrome |
 | `NEXT_PUBLIC_APP_NAME` | 否 | 前端顶部显示的应用名称 |
 
 说明：
 
 - `AI_BASE_URL` 需要是 OpenAI 兼容协议地址。
-- 图片模式依赖单独的图片接口；如果只体验 HTML 模式，可以暂不配置图片相关变量。
+- 图片模式可选 ComfyUI 或图片网关。只用 HTML 动画时可省略全部图片配置。
+- 本机 ComfyUI 应使用 "Save (API Format)" 的工作流导出。停止生成会撤销该项目的排队任务，已经在 ComfyUI 上执行的镜头由服务端完成。
 - `IMAGE_API_BASE_URL` 可以写成 `https://api.evolink.ai`，代码会自动补成 `/v1`。
 
 ## 使用方式
@@ -165,7 +174,10 @@ npm run dev
 3. 系统先生成视频大纲
 4. 再逐镜生成图片或 HTML 动画，并同时生成旁白音频
 5. 在预览区试听、查看字幕、切换分镜
-6. 需要时可重生成某一镜，最后导出 MP4
+6. 在完整大纲里试听或单独重新生成画面、旁白。对话中可输入“删除第 2 镜”。
+7. 确认每镜的素材后点击“导出视频”，在本机渲染 1280×720、24 fps 的 H.264/AAC MP4。字幕开关同时作用于预览和导出。
+
+新旁白将句段分别合成并按解码样本数对齐。旧项目的旁白时长在读取和导出时重新测量；重生成旧旁白可以得到实测句段时间。HTML 分镜的动画在独立 Chromium 页面渲染，预览和导出均限制外部资源。镜头之间使用直接切换。
 
 ### 推荐输入示例
 
@@ -219,6 +231,7 @@ npm run db:studio
 - 图片分镜生成：`/api/frames/image`
 - HTML 分镜生成：`/api/frames/html`
 - 风格列表：`/api/styles`
+- 本机合成：`/api/export`
 - 静态资源回放：`/api/data/...`
 
 项目会把生成结果写入数据库，同时把图片和音频落到本地 `data/` 目录。HTML 分镜则存入数据库里的 `videoSource` 字段。

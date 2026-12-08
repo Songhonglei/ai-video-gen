@@ -1,19 +1,16 @@
 'use client';
 
-import { useState } from 'react';
-import { ListTree, Image as ImageIcon, Type } from 'lucide-react';
+import { ListTree } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { OutlineDialog } from './outline-dialog';
-import type { ProjectDetail, Outline } from '@/types';
+import { useStudioStore } from '@/stores/studio-store';
+import type { Outline } from '@/types';
 
 interface OutlineCardProps {
   outline: Outline;
-  project: ProjectDetail;
-  onProjectChange: (p: ProjectDetail) => void;
 }
 
-export function OutlineCard({ outline, project, onProjectChange }: OutlineCardProps) {
-  const [open, setOpen] = useState(false);
+export function OutlineCard({ outline }: OutlineCardProps) {
+  const showOutline = useStudioStore(store => store.setOutlineOpen);
 
   return (
     <div className="min-w-[280px] max-w-md">
@@ -54,17 +51,11 @@ export function OutlineCard({ outline, project, onProjectChange }: OutlineCardPr
         </table>
       </div>
       <div className="mt-2 flex justify-end">
-        <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        <Button size="sm" variant="outline" onClick={() => showOutline(true)}>
           <ListTree className="mr-1 h-3.5 w-3.5" />
-          查看完整大纲
+          查看当前大纲
         </Button>
       </div>
-      <OutlineDialog
-        open={open}
-        onOpenChange={setOpen}
-        project={{ ...project, outline }}
-        onProjectChange={onProjectChange}
-      />
     </div>
   );
 }

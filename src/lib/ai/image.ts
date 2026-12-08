@@ -1,5 +1,5 @@
-import { writeFile, mkdir } from 'fs/promises';
-import { join } from 'path';
+import { saveMedia } from '@/lib/local-media';
+import { generateComfyImage } from './comfy-image';
 import { env } from '@/lib/env';
 
 /**
@@ -91,13 +91,17 @@ export async function generateAndSaveImage(opts: {
   prompt: string;
   abortSignal?: AbortSignal;
 }): Promise<{ url: string; durationMs: number }> {
-  const { projectId, frameId, prompt, abortSignal } = opts;
+  const { projectId, prompt, abortSignal } = opts;
 
+  const start = Date.now();
+  if (process.env.COMFYUI_IMAGE_URL) {
+    const bytes = await generateComfyImage(prompt, abortSignal);
+    return { url: await saveImage(projectId, bytes), durationMs: Date.now() - start };
+  }
   if (!env.IMAGE_API_BASE_URL || !env.IMAGE_API_KEY) {
     throw new Error('图片生成未配置：缺少 IMAGE_API_BASE_URL / IMAGE_API_KEY');
   }
 
-  const start = Date.now();
   const baseUrl = normalizeBase(env.IMAGE_API_BASE_URL);
 
   // 阶段 1：创建任务
@@ -108,7 +112,7 @@ export async function generateAndSaveImage(opts: {
       authorization: `Bearer ${env.IMAGE_API_KEY}`,
     },
     body: JSON.stringify({
-      model: 'z-image-turbo',
+      model: process.env.IMAGE_MODEL || 'z-image-turbo',
       prompt,
       size: '16:9',
     }),
@@ -118,7 +122,18 @@ export async function generateAndSaveImage(opts: {
     const txt = await createRes.text();
     throw new Error(`图片任务创建失败 ${createRes.status}: ${txt.slice(0, 500)}`);
   }
-  const created = (await createRes.json()) as CreateTaskResponse;
+  const created = (await createRes.json()) as CreateTaskResponse & {
+    data?: { b64_json?: string; url?: string }[];
+  };
+  if (created.data?.[0]?.b64_json) {
+    return { url: await saveImage(projectId, Buffer.from(created.data[0].b64_json, 'base64')), durationMs: Date.now() - start };
+  }
+  const directUrl = created.data?.[0]?.url;
+  if (directUrl) {
+    const image = await fetch(directUrl, { signal: abortSignal });
+    if (!image.ok) throw new Error(`图片下载失败 ${image.status}`);
+    return { url: await saveImage(projectId, Buffer.from(await image.arrayBuffer())), durationMs: Date.now() - start };
+  }
   const taskId = created.id;
   if (!taskId) {
     throw new Error(`图片任务创建失败：未返回 id。响应：${JSON.stringify(created).slice(0, 500)}`);
@@ -158,13 +173,14 @@ export async function generateAndSaveImage(opts: {
   const imgRes = await fetch(imageUrl, { signal: abortSignal });
   if (!imgRes.ok) throw new Error(`图片下载失败 ${imgRes.status}`);
   const buf = Buffer.from(await imgRes.arrayBuffer());
-  const dir = join(process.cwd(), 'data', 'images', projectId);
-  await mkdir(dir, { recursive: true });
-  const filePath = join(dir, `${frameId}.png`);
-  await writeFile(filePath, buf);
+  return { url: await saveImage(projectId, buf), durationMs: Date.now() - start };
+}
 
-  return {
-    url: `/api/data/images/${projectId}/${frameId}.png`,
-    durationMs: Date.now() - start,
-  };
+function saveImage(projectId: string, bytes: Buffer) {
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    return saveMedia('images', projectId, 'png', bytes);
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return saveMedia('images', projectId, 'jpg', bytes);
+  if (bytes.toString('ascii', 8, 12) === 'WEBP') return saveMedia('images', projectId, 'webp', bytes);
+  throw new Error('图片服务返回了未知的文件格式');
 }

@@ -3,9 +3,7 @@
 -- 数据库：MySQL 8.0+，字符集 utf8mb4
 -- ===============================================
 
-CREATE DATABASE IF NOT EXISTS `ai_video` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-
-USE `ai_video`;
+-- Prisma selects the database from DATABASE_URL.
 
 -- 项目表
 CREATE TABLE IF NOT EXISTS `project` (

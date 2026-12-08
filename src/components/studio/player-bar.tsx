@@ -3,18 +3,16 @@
 import { Play, Pause, Square, Maximize2, Minimize2, Download, Loader2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatDuration, cn } from '@/lib/utils';
-import type { ProjectDetail, FrameSource } from '@/types';
+import type { ProjectDetail } from '@/types';
 import { useEffect, useRef, useState } from 'react';
 
-type ExportStatus = 'idle' | 'preparing' | 'prompting' | 'countdown' | 'recording' | 'finalizing' | 'failed';
+type ExportStatus = 'idle' | 'rendering' | 'failed';
 
 interface PlayerBarProps {
   project: ProjectDetail;
-  currentIndex: number;
   totalDuration: number;
   isPlaying: boolean;
   currentTime: number;
-  audioRef: React.RefObject<HTMLAudioElement>;
   onTogglePlay: () => void;
   onStop: () => void;
   /** 预览区 DOM ref，用于"全屏预览区域"（而不是全屏整个页面） */
@@ -29,11 +27,9 @@ interface PlayerBarProps {
 
 export function PlayerBar({
   project,
-  currentIndex,
   totalDuration,
   isPlaying,
   currentTime,
-  audioRef,
   onTogglePlay,
   onStop,
   previewRef,
@@ -54,8 +50,6 @@ export function PlayerBar({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  const currentFrameSource: FrameSource | null =
-    project.videoSource?.frames[currentIndex] ?? null;
   const hasFrames = (project.outline?.frames.length ?? 0) > 0;
   const progressPct = totalDuration > 0 ? (currentTime / totalDuration) * 100 : 0;
   const isExportBusy = exportStatus !== 'idle' && exportStatus !== 'failed';
@@ -142,7 +136,7 @@ export function PlayerBar({
             variant="outline"
             onClick={onExport}
             disabled={!hasFrames}
-            title="录屏导出视频"
+            title="导出 MP4"
           >
             <Download className="mr-1 h-3.5 w-3.5" />
             导出视频
@@ -161,17 +155,6 @@ export function PlayerBar({
         </Button>
       </div>
 
-      {/*
-        稳定挂载一个 audio，通过 src 切换帧（不要用 key 强制重建）。
-        src 由父组件根据 currentIndex 算出。
-      */}
-      {currentFrameSource?.audioPath && (
-        <audio
-          ref={audioRef}
-          src={currentFrameSource.audioPath}
-          preload="auto"
-        />
-      )}
     </>
   );
 }

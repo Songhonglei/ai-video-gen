@@ -1,11 +1,12 @@
 import { callAIJson } from './client';
 import { INTENT_SYSTEM_PROMPT, buildIntentUserPrompt } from '@/lib/prompts/intent';
 import { prisma } from '@/lib/db';
-import type { IntentResult, Outline, ProjectDetail } from '@/types';
+import type { IntentResult, Outline } from '@/types';
 
 export async function analyzeIntent(
   projectId: string,
   userInput: string,
+  signal?: AbortSignal,
 ): Promise<IntentResult> {
   const project = await prisma.project.findUnique({
     where: { uuid: projectId },
@@ -26,6 +27,7 @@ export async function analyzeIntent(
     }),
     temperature: 0.3,
     maxRetries: 1,
+    signal,
   });
 
   // 校验

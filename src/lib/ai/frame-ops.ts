@@ -44,6 +44,7 @@ export async function modifyFrameContent(opts: {
   frameIndex: number;       // 0-based 索引
   userModification: string;
   conversationContext?: string;
+  signal?: AbortSignal;
 }): Promise<Partial<FrameOutline>> {
   const { type, outline, frameIndex, userModification, conversationContext } = opts;
   const frame = outline.frames[frameIndex];
@@ -83,6 +84,7 @@ ${userModification || '（无明确修改要求，请基于上下文做合理润
     user: userPrompt,
     temperature: 0.6,
     maxRetries: 1,
+    signal: opts.signal,
   });
 }
 
@@ -126,6 +128,7 @@ export async function generateNewFrameContent(opts: {
   userHint: string;
   afterIndex: number;       // 1-based；0 表示未指定
   conversationContext?: string;
+  signal?: AbortSignal;
 }): Promise<NewFrameContent> {
   const { type, outline, userHint, afterIndex, conversationContext } = opts;
 
@@ -157,6 +160,7 @@ ${userHint || '（未明确，由你根据上下文判断合适的内容）'}
     user: userPrompt,
     temperature: 0.7,
     maxRetries: 1,
+    signal: opts.signal,
   });
 }
 
@@ -198,12 +202,12 @@ export function insertFrameIntoOutline(
  */
 export function realignVideoSource(
   outline: Outline,
-  videoSource: { frames: Array<{ id: string; [k: string]: unknown }> },
-): typeof videoSource {
+  videoSource: import('@/types').VideoSource,
+): import('@/types').VideoSource {
   const oldById = new Map(videoSource.frames.map(f => [f.id, f]));
   const newFrames = outline.frames.map(f => {
     const existing = oldById.get(f.id);
     return existing ? { ...existing } : { id: f.id };
   });
-  return { frames: newFrames };
+  return { ...videoSource, frames: newFrames };
 }

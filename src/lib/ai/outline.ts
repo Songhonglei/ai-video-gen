@@ -7,6 +7,7 @@ export async function generateOutline(
   userInput: string,
   opts?: {
     conversationContext?: string;
+    signal?: AbortSignal;
     currentOutline?: Outline | null;
   },
 ): Promise<Outline> {
@@ -21,7 +22,11 @@ export async function generateOutline(
     user: promptParts.join('\n\n'),
     temperature: 0.8,
     maxRetries: 1,
+    signal: opts?.signal,
   });
+  if (!raw || !Array.isArray(raw.frames) || !raw.frames.length) {
+    throw new Error('模型没有返回可用分镜，请缩短要求后重试');
+  }
   return normalizeOutline(raw);
 }
 

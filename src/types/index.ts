@@ -41,6 +41,7 @@ export interface FrameSource {
   imagePath?: string;      // /api/data/images/<projectId>/<frameId>.png
   audioPath?: string;      // /api/data/audio/<projectId>/<frameId>.mp3
   audioDuration?: number;  // 秒
+  subtitles?: import('@/lib/subtitle').SubtitleCue[];
   htmlCode?: string;       // html 模式
   [key: string]: unknown;
 }

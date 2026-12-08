@@ -130,8 +130,6 @@ export function ChatPanel({ project, messages, onMessagesChange, onProjectChange
               <ChatMessageBubble
                 key={m.id}
                 message={m}
-                project={project}
-                onProjectChange={onProjectChange}
               />
             ))
           )}

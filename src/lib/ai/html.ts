@@ -13,8 +13,8 @@ export const FRAME_HTML_SYSTEM = `你是一位网页动画视频设计工程师�
 - 输出严格 JSON：{ "html": "完整 HTML 文档" }
 - HTML 文档必须是完整可独立运行的（含 <!DOCTYPE html>）
 - 用 HTML + CSS + JS（内联）实现动画；可用 SVG、Canvas
-- 动画时长默认 3-8 秒，与旁白大致匹配
-- 文字要大（标题 ≥ 48px，正文 ≥ 24px），主色对比强
+- 动画首屏应有可见主体，关键演示在前 3 秒出现，后续保持可读
+- 文字要大（标题 ≥ 48px，正文 ≥ 24px），主色对比强，底部 105px 留给旁白字幕
 - 适配视频画面（16:9，宽 1280px，高 720px）
 - 不要使用任何外部 CDN 或外部资源（除 inline）
 - 不要使用 alert/prompt/confirm
@@ -30,6 +30,7 @@ export async function generateFrameHtml(opts: {
   stylePrompt: string;
   frame: FrameOutline;
   previousHtml: string | null;
+  signal?: AbortSignal;
 }): Promise<string> {
   const { globalScript, stylePrompt, frame, previousHtml } = opts;
   const userPrompt = `【全局脚本】\n${globalScript}\n\n【视觉风格】\n${stylePrompt}\n\n【当前分镜】\n标题：${frame.title}\n旁白：${frame.narration}\n画面提示：${frame.htmlPrompt || ''}\n\n【上一分镜 HTML（无则填"无"）】\n${previousHtml || '无'}\n\n请按系统提示词要求，输出 JSON：{ "html": "..." }`;
@@ -39,8 +40,11 @@ export async function generateFrameHtml(opts: {
     user: userPrompt,
     temperature: 0.8,
     maxRetries: 1,
+    signal: opts.signal,
   });
-  return sanitizeHtml(res.html || '');
+  const html = sanitizeHtml(typeof res.html === 'string' ? res.html : '');
+  if (!html.trim()) throw new Error('模型没有返回 HTML 分镜');
+  return html;
 }
 
 /**

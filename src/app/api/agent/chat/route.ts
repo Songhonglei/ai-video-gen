@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { analyzeIntent } from '@/lib/ai/intent';
@@ -9,12 +10,11 @@ import {
   insertFrameIntoOutline,
   realignVideoSource,
 } from '@/lib/ai/frame-ops';
-import { generateAndSaveImage } from '@/lib/ai/image';
-import { generateFrameHtml } from '@/lib/ai/html';
-import { generateAndSaveTTS } from '@/lib/ai/tts';
-import { getStyleById, getDefaultStyle } from '@/lib/styles/presets';
+import { generateNarration, generateVisual } from '@/lib/ai/frame-media';
+import { beginProjectOperation } from '@/lib/project-operation';
 import type {
   IntentResult,
+  MessageMetadata,
   ProjectDetail,
   Outline,
   VideoSource,
@@ -37,18 +37,16 @@ const RECENT_HISTORY_ROUNDS = 3;
  * - generate_outline / regenerate_outline → 生成新大纲
  * - regenerate_frame → 修改某个分镜的内容 + 重新生成画面/声音
  * - add_frame → 生成新分镜 + 插入 + 重新生成画面/声音
- * - delete_frame → 占位（暂未实现）
+ * - delete_frame → 删除指定分镜，并保留其他分镜素材
  * - unknown → 友好提示
  */
 export async function POST(req: NextRequest) {
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: '参数错误' }, { status: 400 });
+  const { projectId, content } = parsed.data;
+  const operation = beginProjectOperation(projectId, 'chat', req.signal);
+  if (!operation) return NextResponse.json({ error: '项目正在处理其他操作，请稍候' }, { status: 409 });
   try {
-    const body = await req.json();
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json({ error: '参数错误' }, { status: 400 });
-    }
-    const { projectId, content } = parsed.data;
-
     const project = await prisma.project.findUnique({ where: { uuid: projectId } });
     if (!project) return NextResponse.json({ error: '项目不存在' }, { status: 404 });
 
@@ -65,15 +63,19 @@ export async function POST(req: NextRequest) {
     // 2) 意图分析
     let intent: IntentResult;
     let assistantContent = '';
-    let assistantMetadata: any = { kind: 'text' };
+    let assistantMetadata: MessageMetadata = { kind: 'text' };
     let projectUpdate: Partial<{ title: string; outline: Outline; videoSource: VideoSource }> = {};
     const conversationContext = await buildConversationContext(projectId, RECENT_HISTORY_ROUNDS);
+    const currentOutline = project.outline as unknown as Outline | null;
+    const currentVideoSource = (project.videoSource as unknown as VideoSource) ?? { frames: [] };
 
-    try {
-      intent = await analyzeIntent(projectId, content);
-    } catch (err) {
-      console.error('[intent] 失败', err);
-      intent = { action: 'unknown', reason: '意图分析失败', params: {} };
+    const explicitDeletion = content.trim().match(/^(?:请)?(?:删除|删掉|去掉)\s*第?\s*(\d+)\s*(?:个)?\s*(?:分镜|镜头|镜)[。！!]?$/u);
+    if (explicitDeletion) {
+      intent = { action: 'delete_frame', reason: '指定编号删除分镜', params: { frameIndex: Number(explicitDeletion[1]) } };
+    } else if (!currentOutline) {
+      intent = { action: 'generate_outline', reason: '创建首版大纲', params: {} };
+    } else {
+      intent = await analyzeIntent(projectId, content, operation.signal);
     }
 
     // 3) 按 action 路由
@@ -82,6 +84,7 @@ export async function POST(req: NextRequest) {
       case 'regenerate_outline': {
         const outline = await generateOutline(project.type as 'image' | 'html', content, {
           conversationContext: intent.action === 'regenerate_outline' ? conversationContext : undefined,
+          signal: operation.signal,
           currentOutline: intent.action === 'regenerate_outline'
             ? ((project.outline as unknown as Outline) ?? null)
             : null,
@@ -101,8 +104,9 @@ export async function POST(req: NextRequest) {
           projectId,
           projectType: project.type as ProjectType,
           styleId: project.styleId,
-          currentOutline: (project.outline as unknown as Outline) ?? null,
-          currentVideoSource: (project.videoSource as unknown as VideoSource) ?? { frames: [] },
+          currentOutline,
+          currentVideoSource,
+          signal: operation.signal,
           params: intent.params,
           conversationContext,
         });
@@ -117,8 +121,9 @@ export async function POST(req: NextRequest) {
           projectId,
           projectType: project.type as ProjectType,
           styleId: project.styleId,
-          currentOutline: (project.outline as unknown as Outline) ?? null,
-          currentVideoSource: (project.videoSource as unknown as VideoSource) ?? { frames: [] },
+          currentOutline,
+          currentVideoSource,
+          signal: operation.signal,
           params: intent.params,
           userHint: content,
           conversationContext,
@@ -132,15 +137,30 @@ export async function POST(req: NextRequest) {
         break;
       }
 
-      case 'delete_frame':
-        assistantContent = '删除分镜功能开发中，您可以先让我"重新生成大纲"再选。';
+      case 'delete_frame': {
+        const number = Number(intent.params.frameIndex);
+        const target = currentOutline?.frames[number - 1];
+        if (!Number.isSafeInteger(number) || !currentOutline || !target) {
+          assistantContent = '请指定现有分镜编号。';
+          break;
+        }
+        const outline = {
+          ...currentOutline,
+          frames: currentOutline.frames.filter(frame => frame.id !== target.id)
+            .map((frame, index) => ({ ...frame, index: index + 1 })),
+        };
+        projectUpdate = { outline, videoSource: realignVideoSource(outline, currentVideoSource) };
+        assistantContent = `已删除第 ${number} 镜《${target.title}》。`;
+        assistantMetadata = { kind: 'outline', outline };
         break;
+      }
 
       default:
         assistantContent = `抱歉，我暂时还不理解您的指令。\n\n我能做的：\n• 创作新视频（输入主题即可）\n• 重新生成大纲\n• 修改某个分镜（"第 3 镜的旁白里加上年份"）\n• 新增分镜（"在第 2 镜后面加一个分镜讲讲爱因斯坦"）\n\n请试试："做一个 3 分钟介绍黑洞的视频"`;
     }
 
     // 4) 更新项目（如有）
+    operation.signal.throwIfAborted();
     let updatedProject = project;
     if (Object.keys(projectUpdate).length) {
       updatedProject = await prisma.project.update({
@@ -155,7 +175,7 @@ export async function POST(req: NextRequest) {
         projectId,
         role: 'assistant',
         content: assistantContent,
-        metadata: assistantMetadata,
+        metadata: assistantMetadata as unknown as Prisma.InputJsonValue,
       },
     });
 
@@ -180,7 +200,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error('[POST /api/agent/chat]', err);
-    return NextResponse.json({ error: 'AI 处理失败' }, { status: 500 });
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'AI 处理失败' }, { status: 502 });
+  } finally {
+    operation.finish();
   }
 }
 
@@ -194,6 +216,7 @@ async function handleRegenerateFrame(opts: {
   styleId: string | null;
   currentOutline: Outline | null;
   currentVideoSource: VideoSource;
+  signal: AbortSignal;
   params: Record<string, unknown>;
   conversationContext: string;
 }): Promise<{
@@ -201,7 +224,7 @@ async function handleRegenerateFrame(opts: {
   videoSource?: VideoSource;
   message: string;
 }> {
-  const { projectId, projectType, styleId, currentOutline, currentVideoSource, params, conversationContext } = opts;
+  const { projectId, projectType, styleId, currentOutline, currentVideoSource, params, conversationContext, signal } = opts;
 
   if (!currentOutline) {
     return { message: '当前项目还没有大纲，请先生成大纲。' };
@@ -210,7 +233,7 @@ async function handleRegenerateFrame(opts: {
   // 1-based frameIndex → 0-based
   const frameIndex1 = Number(params.frameIndex) || 0;
   const frameIndex0 = frameIndex1 - 1;
-  if (frameIndex0 < 0 || frameIndex0 >= currentOutline.frames.length) {
+  if (!Number.isSafeInteger(frameIndex1) || frameIndex0 < 0 || frameIndex0 >= currentOutline.frames.length) {
     return { message: `分镜编号 ${frameIndex1} 不存在（当前共 ${currentOutline.frames.length} 个分镜）。` };
   }
 
@@ -226,6 +249,7 @@ async function handleRegenerateFrame(opts: {
       frameIndex: frameIndex0,
       userModification: modification,
       conversationContext,
+      signal,
     });
   } catch (err) {
     console.error('[modifyFrameContent] 失败', err);
@@ -245,49 +269,24 @@ async function handleRegenerateFrame(opts: {
   );
   const newOutline: Outline = { ...currentOutline, frames: newFrames };
 
-  // 2) 重新生成画面 / TTS
-  const newSources = [...currentVideoSource.frames];
-  // 重要：要先清空旧画面，让后续生成逻辑走"新生成"分支
-  newSources[frameIndex0] = {
-    id: targetFrame.id,
-    imagePath: undefined,
-    audioPath: undefined,
-    audioDuration: undefined,
-    htmlCode: undefined,
+  const frame = newFrames[frameIndex0];
+  const sources = realignVideoSource(newOutline, currentVideoSource);
+  const current = sources.frames[frameIndex0];
+  const changedVoice = frame.narration !== targetFrame.narration;
+  const changedVisual = frame.title !== targetFrame.title
+    || frame.imagePrompt !== targetFrame.imagePrompt || frame.htmlPrompt !== targetFrame.htmlPrompt
+    || (projectType === 'html' && changedVoice);
+  const failures = await fillMedia({
+    projectId, kind: projectType, styleId, outline: newOutline, frame, sources, index: frameIndex0, signal,
+    visual: changedVisual || !modification || (!current.htmlCode && !current.imagePath),
+    voice: changedVoice || !current.audioPath,
+    changedVisual, changedVoice,
+  });
+  return {
+    outline: newOutline,
+    videoSource: sources,
+    message: `已更新第 ${frameIndex1} 镜《${frame.title}》。${failures}`,
   };
-
-  try {
-    await regenerateFrameMedia({
-      projectId,
-      projectType,
-      styleId,
-      outline: newOutline,
-      frame: newFrames[frameIndex0],
-      videoSourceEntry: newSources[frameIndex0],
-    });
-    // 重新读一次最新 videoSource（regenerateFrameMedia 内部会写库）
-    const refreshed = await prisma.project.findUnique({ where: { uuid: projectId } });
-    if (refreshed?.videoSource) {
-      return {
-        outline: newOutline,
-        videoSource: refreshed.videoSource as unknown as VideoSource,
-        message: `已修改并重新生成分镜 #${frameIndex1}《${newFrames[frameIndex0].title}》的画面和旁白。`,
-      };
-    }
-    return {
-      outline: newOutline,
-      videoSource: { frames: newSources },
-      message: `已修改分镜 #${frameIndex1}《${newFrames[frameIndex0].title}》的内容。`,
-    };
-  } catch (err) {
-    console.error('[regenerateFrameMedia] 失败', err);
-    // 即便画面生成失败，也保留已修改的大纲
-    return {
-      outline: newOutline,
-      videoSource: { frames: newSources },
-      message: `已修改分镜内容，但画面/旁白生成失败：${(err as Error).message}`,
-    };
-  }
 }
 
 // =============================================================================
@@ -300,6 +299,7 @@ async function handleAddFrame(opts: {
   styleId: string | null;
   currentOutline: Outline | null;
   currentVideoSource: VideoSource;
+  signal: AbortSignal;
   params: Record<string, unknown>;
   userHint: string;
   conversationContext: string;
@@ -308,13 +308,13 @@ async function handleAddFrame(opts: {
   videoSource?: VideoSource;
   message: string;
 }> {
-  const { projectId, projectType, styleId, currentOutline, currentVideoSource, params, userHint, conversationContext } = opts;
+  const { projectId, projectType, styleId, currentOutline, currentVideoSource, params, userHint, conversationContext, signal } = opts;
 
   if (!currentOutline) {
     return { message: '当前项目还没有大纲，请先生成大纲。' };
   }
 
-  const afterIndex1 = Math.max(0, Number(params.afterIndex) || 0);
+  const afterIndex1 = Math.max(0, Math.trunc(Number(params.afterIndex) || 0));
 
   // 1) AI 生成新分镜内容
   let newContent;
@@ -325,6 +325,7 @@ async function handleAddFrame(opts: {
       userHint: userHint,
       afterIndex: afterIndex1,
       conversationContext,
+      signal,
     });
   } catch (err) {
     console.error('[generateNewFrameContent] 失败', err);
@@ -332,7 +333,7 @@ async function handleAddFrame(opts: {
   }
 
   // AI 可能会回填更合适的 afterIndex
-  const finalAfterIndex1 = newContent.afterIndex > 0 ? newContent.afterIndex : afterIndex1;
+  const finalAfterIndex1 = afterIndex1 || Math.max(0, Math.trunc(Number(newContent.afterIndex) || 0));
 
   // 2) 构造新分镜
   const newFrame: FrameOutline = {
@@ -347,50 +348,48 @@ async function handleAddFrame(opts: {
   // 3) 插入到大纲
   const { outline: newOutline, insertAt } = insertFrameIntoOutline(currentOutline, newFrame, finalAfterIndex1);
 
-  // 4) 重排 videoSource
-  const realignedVS = realignVideoSource(newOutline, currentVideoSource);
-  // 新分镜位置就是 insertAt，先把该位置清空（无旧画面）
-  realignedVS.frames[insertAt] = { id: newFrame.id };
-
-  // 5) 写库（先把新大纲落库，再生成媒体）
-  await prisma.project.update({
-    where: { uuid: projectId },
-    data: { outline: newOutline as any, videoSource: realignedVS as any },
+  const sources = realignVideoSource(newOutline, currentVideoSource);
+  const failures = await fillMedia({
+    projectId, kind: projectType, styleId, outline: newOutline, frame: newOutline.frames[insertAt], sources,
+    index: insertAt, signal, visual: true, voice: true, changedVisual: false, changedVoice: false,
   });
+  return {
+    outline: newOutline,
+    videoSource: sources,
+    message: `已插入第 ${insertAt + 1} 镜《${newFrame.title}》。${failures}`,
+  };
+}
 
-  // 6) 生成新分镜的画面 / 旁白
-  try {
-    await regenerateFrameMedia({
-      projectId,
-      projectType,
-      styleId,
-      outline: newOutline,
-      frame: newOutline.frames[insertAt],
-      videoSourceEntry: realignedVS.frames[insertAt],
-    });
-    const refreshed = await prisma.project.findUnique({ where: { uuid: projectId } });
-    const posLabel = insertAt + 1; // 1-based
-    const afterLabel = finalAfterIndex1 > 0 ? `第 ${finalAfterIndex1} 镜之后` : '合适的位置';
-    if (refreshed?.videoSource) {
-      return {
-        outline: newOutline,
-        videoSource: refreshed.videoSource as unknown as VideoSource,
-        message: `已在${afterLabel}插入新分镜 #${posLabel}《${newFrame.title}》，并完成画面和旁白生成。`,
-      };
-    }
-    return {
-      outline: newOutline,
-      videoSource: realignedVS,
-      message: `已插入新分镜 #${posLabel}《${newFrame.title}》。`,
-    };
-  } catch (err) {
-    console.error('[addFrame] media 失败', err);
-    return {
-      outline: newOutline,
-      videoSource: realignedVS,
-      message: `已插入新分镜 #${insertAt + 1}《${newFrame.title}》，但画面/旁白生成失败：${(err as Error).message}`,
-    };
+async function fillMedia(opts: Parameters<typeof generateVisual>[0] & {
+  index: number; visual: boolean; voice: boolean; changedVisual: boolean; changedVoice: boolean;
+}) {
+  const { sources, index, projectId, frame, signal } = opts;
+  const source = sources.frames[index];
+  const errors: string[] = [];
+  if (opts.changedVisual) {
+    delete source.imagePath;
+    delete source.htmlCode;
   }
+  if (opts.changedVoice) {
+    delete source.audioPath;
+    delete source.audioDuration;
+    delete source.subtitles;
+  }
+  if (opts.visual) {
+    try {
+      Object.assign(source, await generateVisual(opts));
+    } catch (error) {
+      errors.push(`画面：${(error as Error).message}`);
+    }
+  }
+  if (opts.voice && frame.narration.trim()) {
+    try {
+      Object.assign(source, await generateNarration(projectId, frame, signal));
+    } catch (error) {
+      errors.push(`旁白：${(error as Error).message}`);
+    }
+  }
+  return errors.length ? ` 可在工作台重试：${errors.join('；')}` : '';
 }
 
 async function buildConversationContext(projectId: string, recentRounds: number): Promise<string> {
@@ -454,75 +453,4 @@ async function buildConversationContext(projectId: string, recentRounds: number)
   }
 
   return parts.join('\n');
-}
-
-// =============================================================================
-// 内部：单个分镜的画面/HTML + TTS 重新生成
-// =============================================================================
-
-async function regenerateFrameMedia(opts: {
-  projectId: string;
-  projectType: ProjectType;
-  styleId: string | null;
-  outline: Outline;
-  frame: FrameOutline;
-  videoSourceEntry: { id: string; [k: string]: unknown };
-}): Promise<void> {
-  const { projectId, projectType, styleId, outline, frame } = opts;
-
-  // 1) 画面
-  if (projectType === 'image') {
-    const imgResult = await generateAndSaveImage({
-      projectId,
-      frameId: frame.id,
-      prompt: frame.imagePrompt || frame.title,
-    });
-    opts.videoSourceEntry.imagePath = imgResult.url;
-  } else {
-    // ⭐ 关键：HTML 模式必须使用项目选中的视觉风格，而不是默认风格
-    const stylePreset = getStyleById(styleId) || getDefaultStyle();
-    const globalScript = outline.frames.map(f => `[#${f.index}] ${f.title}: ${f.narration}`).join('\n');
-    const prevIdx = outline.frames.findIndex(f => f.id === frame.id) - 1;
-    const previousFrame = prevIdx >= 0 ? outline.frames[prevIdx] : null;
-    // 这里简化：取前一个分镜已生成的 htmlCode（如果有）
-    // 直接通过 outline 索引拿上一镜的 videoSource.htmlCode
-    const previousHtml = previousFrame
-      ? ((await prisma.project.findUnique({ where: { uuid: projectId } }))?.videoSource as any)?.frames?.[prevIdx]?.htmlCode ?? null
-      : null;
-
-    const htmlCode = await generateFrameHtml({
-      globalScript,
-      stylePrompt: stylePreset.prompt,
-      frame,
-      previousHtml: previousHtml || null,
-    });
-    opts.videoSourceEntry.htmlCode = htmlCode;
-  }
-
-  // 2) TTS
-  try {
-    const ttsResult = await generateAndSaveTTS({
-      projectId,
-      frameId: frame.id,
-      text: frame.narration,
-    });
-    opts.videoSourceEntry.audioPath = ttsResult.url;
-    opts.videoSourceEntry.audioDuration = ttsResult.duration;
-  } catch (ttsErr) {
-    console.error('[regenerateFrameMedia TTS] 失败', ttsErr);
-  }
-
-  // 3) 写回 videoSource.frames 对应位置
-  const project = await prisma.project.findUnique({ where: { uuid: projectId } });
-  if (!project) return;
-  const vs = (project.videoSource as unknown as VideoSource) || { frames: [] };
-  const frames = [...vs.frames];
-  const idx = outline.frames.findIndex(f => f.id === frame.id);
-  if (idx >= 0) {
-    frames[idx] = { ...(frames[idx] || { id: frame.id }), ...opts.videoSourceEntry };
-    await prisma.project.update({
-      where: { uuid: projectId },
-      data: { videoSource: { frames } as any },
-    });
-  }
 }

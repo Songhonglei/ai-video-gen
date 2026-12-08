@@ -9,6 +9,7 @@
  */
 
 const WATCHDOG_DEFAULT_MS = 8_000;
+const SELF_CONTAINED = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'">`;
 
 /**
  * 把 AI 输出的 HTML 包成安全的"带看门狗"HTML 字符串。
@@ -26,6 +27,7 @@ export function wrapHtmlWithWatchdog(innerHtml: string, watchdogMs = WATCHDOG_DE
 <html>
 <head>
 <meta charset="utf-8" />
+${SELF_CONTAINED}
 <meta name="viewport" content="width=1280, initial-scale=1" />
 <style>
   *, *::before, *::after { box-sizing: border-box; }
@@ -153,6 +155,7 @@ export function wrapHtmlForThumbnail(innerHtml: string): string {
 <html>
 <head>
 <meta charset="utf-8" />
+${SELF_CONTAINED}
 <meta name="viewport" content="width=1280, initial-scale=1" />
 <style>
   html, body {
