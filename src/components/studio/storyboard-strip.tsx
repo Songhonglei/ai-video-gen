@@ -1,5 +1,6 @@
 'use client';
 
+import { studioPath } from '@/lib/studio-path';
 import { Volume2, ImageOff, Code2, Play, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { HtmlThumb } from './html-thumb';
@@ -29,7 +30,7 @@ export function StoryboardStrip({ project, selectedFrameId, onFrameSelect }: Sto
   const sources = project.videoSource?.frames ?? [];
 
   function playFrameAudio(audioPath: string) {
-    const audio = new Audio(audioPath);
+    const audio = new Audio(studioPath(audioPath));
     audio.play().catch(() => {});
   }
 
@@ -59,7 +60,7 @@ export function StoryboardStrip({ project, selectedFrameId, onFrameSelect }: Sto
               <div className="relative h-16 w-full bg-gradient-to-br from-slate-100 to-slate-200">
                 {project.type === 'image' && hasImage ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={fs!.imagePath} alt={f.title} className="h-full w-full object-cover" />
+                  <img src={fs!.imagePath && studioPath(fs!.imagePath)} alt={f.title} className="h-full w-full object-cover" />
                 ) : project.type === 'html' && hasHtml ? (
                   <HtmlThumb htmlCode={fs!.htmlCode!} scale={0.1} />
                 ) : (

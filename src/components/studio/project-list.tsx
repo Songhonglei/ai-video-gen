@@ -1,5 +1,6 @@
 'use client';
 
+import { studioPath } from '@/lib/studio-path';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Trash2, Images, Code2, Loader2 } from 'lucide-react';
@@ -19,7 +20,7 @@ export function ProjectList() {
   const { data: projects = [], isLoading } = useQuery({
     queryKey: ['projects'],
     queryFn: async () => {
-      const res = await fetch('/api/projects');
+      const res = await fetch(studioPath('/api/projects'));
       if (!res.ok) throw new Error('加载项目列表失败');
       return (await res.json()) as ProjectSummary[];
     },
@@ -27,7 +28,7 @@ export function ProjectList() {
 
   const deleteMut = useMutation({
     mutationFn: async (uuid: string) => {
-      const res = await fetch(`/api/projects/${uuid}`, { method: 'DELETE' });
+      const res = await fetch(studioPath(`/api/projects/${uuid}`), { method: 'DELETE' });
       if (!res.ok) throw new Error('删除失败');
     },
     onSuccess: () => {
@@ -46,7 +47,7 @@ export function ProjectList() {
   async function handleCreate(type: ProjectType) {
     setLoadingType(type);
     try {
-      const res = await fetch('/api/projects', {
+      const res = await fetch(studioPath('/api/projects'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ type }),

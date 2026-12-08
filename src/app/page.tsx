@@ -1,5 +1,6 @@
 'use client';
 
+import { studioPath } from '@/lib/studio-path';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
@@ -51,7 +52,7 @@ export default function HomePage() {
   async function handleCreate(type: ProjectType) {
     setLoading(type);
     try {
-      const res = await fetch('/api/projects', {
+      const res = await fetch(studioPath('/api/projects'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ type }),
@@ -70,7 +71,7 @@ export default function HomePage() {
     if (enteringCenter || loading !== null) return;
     setEnteringCenter(true);
     try {
-      const res = await fetch('/api/projects');
+      const res = await fetch(studioPath('/api/projects'));
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '获取项目列表失败');
       if (!Array.isArray(data) || data.length === 0) {

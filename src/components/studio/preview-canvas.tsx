@@ -1,5 +1,6 @@
 'use client';
 
+import { studioPath } from '@/lib/studio-path';
 import { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
 import { ImageOff, Code2 } from 'lucide-react';
 import { SubtitleLayer } from '@/components/player/subtitle-layer';
@@ -181,7 +182,7 @@ function ImageFrame({
     <div className="absolute inset-0 overflow-hidden">
       <img
         ref={imgRef}
-        src={frameSource.imagePath}
+        src={frameSource.imagePath && studioPath(frameSource.imagePath)}
         alt="分镜画面"
         className="h-full w-full object-cover"
         style={{

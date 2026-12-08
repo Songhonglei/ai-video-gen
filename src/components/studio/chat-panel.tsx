@@ -1,5 +1,6 @@
 'use client';
 
+import { studioPath } from '@/lib/studio-path';
 import { useState, useRef, useEffect } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Send, Loader2, Palette } from 'lucide-react';
@@ -37,7 +38,7 @@ export function ChatPanel({ project, messages, onMessagesChange, onProjectChange
 
   const sendMut = useMutation({
     mutationFn: async (content: string) => {
-      const res = await fetch('/api/agent/chat', {
+      const res = await fetch(studioPath('/api/agent/chat'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ projectId: project.uuid, content }),

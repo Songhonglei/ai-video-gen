@@ -1,5 +1,6 @@
 'use client';
 
+import { studioPath } from '@/lib/studio-path';
 import { useEffect, useRef, useState } from 'react';
 import { Volume2, RefreshCw, Loader2, ChevronDown, ChevronRight, Code2, ImageIcon } from 'lucide-react';
 import {
@@ -34,7 +35,7 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange, ge
   const qc = useQueryClient();
 
   async function refreshProject() {
-    const res = await fetch(`/api/projects/${project.uuid}`);
+    const res = await fetch(studioPath(`/api/projects/${project.uuid}`));
     if (!res.ok) throw new Error('刷新项目失败');
     const data = await res.json();
     onProjectChange(data);
@@ -42,7 +43,7 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange, ge
 
   const regenTTS = useMutation({
     mutationFn: async (frameId: string) => {
-      const res = await fetch(`/api/tts`, {
+      const res = await fetch(studioPath(`/api/tts`), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ projectId: project.uuid, frameId, regen: true }),
@@ -70,7 +71,7 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange, ge
   function playAudio(path?: string) {
     if (!path) return;
     audition.current?.pause();
-    const audio = new Audio(path);
+    const audio = new Audio(studioPath(path));
     audition.current = audio;
     void audio.play().catch(() => toast.error('旁白试听失败'));
   }
@@ -106,7 +107,7 @@ export function OutlineDialog({ open, onOpenChange, project, onProjectChange, ge
                     <div className="h-16 w-24 flex-shrink-0 overflow-hidden rounded-md bg-slate-100">
                       {project.type === 'image' && fs?.imagePath ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={fs.imagePath} alt={f.title} className="h-full w-full object-cover" />
+                        <img src={fs.imagePath && studioPath(fs.imagePath)} alt={f.title} className="h-full w-full object-cover" />
                       ) : project.type === 'html' && fs?.htmlCode ? (
                         <HtmlThumb htmlCode={fs.htmlCode} scale={0.075} title="完整大纲分镜缩略预览" />
                       ) : (

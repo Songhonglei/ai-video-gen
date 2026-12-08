@@ -1,5 +1,6 @@
 'use client';
 
+import { studioPath } from '@/lib/studio-path';
 import { useState, useEffect } from 'react';
 import { Check, ZoomIn, Loader2, X } from 'lucide-react';
 import {
@@ -30,7 +31,7 @@ export function StylePickerDialog({ open, onOpenChange, project, onProjectChange
   useEffect(() => {
     if (!open) return;
     setLoading(true);
-    fetch('/api/styles')
+    fetch(studioPath('/api/styles'))
       .then(r => r.json())
       .then(d => {
         setStyles(d.styles || []);
@@ -47,7 +48,7 @@ export function StylePickerDialog({ open, onOpenChange, project, onProjectChange
     setSavingId(id);
     try {
       onProjectChange({ ...project, styleId: id });
-      await fetch(`/api/projects/${project.uuid}`, {
+      await fetch(studioPath(`/api/projects/${project.uuid}`), {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ styleId: id }),

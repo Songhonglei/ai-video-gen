@@ -1,5 +1,6 @@
 'use client';
 
+import { studioPath } from '@/lib/studio-path';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '@/stores/studio-store';
 import { PlayerBar } from './player-bar';
@@ -32,7 +33,7 @@ export function PreviewPanel({ project, onProjectChange, onFrameSelect }: Previe
   useEffect(() => () => exportRef.current?.abort(), []);
 
   const refresh = useCallback(async () => {
-    const response = await fetch(`/api/projects/${project.uuid}`, { cache: 'no-store' });
+    const response = await fetch(studioPath(`/api/projects/${project.uuid}`), { cache: 'no-store' });
     if (!response.ok) throw new Error('刷新项目失败');
     const detail: ProjectDetail = await response.json();
     onProjectChange(detail);
@@ -56,7 +57,7 @@ export function PreviewPanel({ project, onProjectChange, onFrameSelect }: Previe
     setExportStatus('rendering');
     setExportMessage('正在合成 MP4…');
     try {
-      const response = await fetch('/api/export', {
+      const response = await fetch(studioPath('/api/export'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ projectId: project.uuid, showSubtitles: showSubtitle }),
@@ -101,7 +102,7 @@ export function PreviewPanel({ project, onProjectChange, onFrameSelect }: Previe
         previewRef={previewStageRef} exportStatus={exportStatus} exportMessage={exportMessage}
         onExport={handleExport} onCancelExport={() => exportRef.current?.abort()}
         onEnterFullscreenAutoPlay={player.play} />
-      <audio ref={player.audioRef} src={displaySource?.audioPath} preload="auto" />
+      <audio ref={player.audioRef} src={displaySource?.audioPath && studioPath(displaySource?.audioPath)} preload="auto" />
       <StoryboardStrip project={project} onProjectChange={onProjectChange}
         selectedFrameId={selectedFrameId} onFrameSelect={id => id && player.seekToFrame(id)} />
     </div>

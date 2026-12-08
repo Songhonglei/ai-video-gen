@@ -1,5 +1,6 @@
 'use client';
 
+import { studioPath } from '@/lib/studio-path';
 import { useState, useRef } from 'react';
 import { toast } from 'sonner';
 import { useStudioStore } from '@/stores/studio-store';
@@ -30,7 +31,7 @@ export function useFrameGeneration({ project, onProjectRefresh }: {
     let summary: EventData | undefined;
     const errors: string[] = [];
     try {
-      const response = await fetch(url, {
+      const response = await fetch(studioPath(url), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ projectId: project.uuid, frameIds, regenerateVisual }),
@@ -90,7 +91,7 @@ export function useFrameGeneration({ project, onProjectRefresh }: {
 
   async function abort() {
     try {
-      const response = await fetch(`${url}/abort`, {
+      const response = await fetch(studioPath(`${url}/abort`), {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ projectId: project.uuid }),
       });

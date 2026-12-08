@@ -1,5 +1,6 @@
 'use client';
 
+import { studioPath } from '@/lib/studio-path';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { StudioLayout } from '@/components/studio/studio-layout';
@@ -15,7 +16,7 @@ export default function ProjectPage({ params }: PageProps) {
   const { data, isLoading, error } = useQuery({
     queryKey: ['project', id],
     queryFn: async () => {
-      const res = await fetch(`/api/projects/${id}`);
+      const res = await fetch(studioPath(`/api/projects/${id}`));
       if (!res.ok) throw new Error((await res.json()).error || '加载失败');
       return (await res.json()) as ProjectDetail & { messages: ChatMessage[] };
     },
